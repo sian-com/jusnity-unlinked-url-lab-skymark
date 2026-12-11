@@ -26,6 +26,14 @@ services:
       AUDIT_RETENTION_DAYS: "730"
     volumes:
       - ./data/staff_files:/srv/lab_staff_files:ro
+    # 最小権限：ファイルシステムは読み取り専用（/tmp だけ tmpfs）、権限の追加と取り直しを止める
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       db:
         condition: service_healthy

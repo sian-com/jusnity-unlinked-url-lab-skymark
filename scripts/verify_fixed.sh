@@ -133,6 +133,11 @@ def check(label, port, path, token, want_status, want_body=None, must_contain=()
 UNAUTH = {"detail": "authentication_required"}
 FORBID = {"detail": "forbidden"}
 NOTFOUND = {"detail": "not_found"}
+# 正常系：ログインの仕組み（/api/me）はそのまま動く（記録の対象ではない）
+check("me without token", ext, "/api/me", None, 401, UNAUTH)
+st, body, _ = get(ext, "/api/me", "tok_staff_yamada")
+if st != 200 or json.loads(body).get("employee_no") != "E10001" or json.loads(body).get("role") != "staff":
+    sys.exit(f"FAIL: /api/me with a staff token: status={st} body={body[:200]}")
 check("photo without token", ext, "/api/staff/photos/E10001", None, 401, UNAUTH)
 check("photo with an invalid token", ext, "/api/staff/photos/E10001", "invalid_token_xyz", 401, UNAUTH)
 check("photo with a staff token (normal)", ext, "/api/staff/photos/E10002", "tok_staff_yamada", 200, must_contain=("LAB-PHOTO-E10002",))
@@ -145,7 +150,7 @@ check("export with the sysadmin token (normal)", ext, f"/api/exports/{key}", "to
       must_contain=("employee_no,full_name", "E10001", "E10006"))
 check("unknown export with the sysadmin token", ext, "/api/exports/unknown-export", "tok_sysadmin_ito", 404, NOTFOUND)
 check("export without token via the intranet entrance", intra, f"/api/exports/{key}", None, 401, UNAUTH)
-print("PASS [2]: 401 without/invalid login, 403 for non-sysadmin export, 200 for the legitimate users, no-store on every response.")
+print("PASS [2]: /api/me works; 401 without/invalid login, 403 for non-sysadmin export, 200 for the legitimate users, no-store on every response.")
 PY
 
 echo "=== [3] Layer 3: input records need login even on the intranet; staff see only their own record ==="
