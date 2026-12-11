@@ -49,19 +49,24 @@ psql_db() {
   docker compose exec -T db psql -U postgres -d lab_portal -t -A -v ON_ERROR_STOP=1 -c "$1"
 }
 
-echo "=== [0] Waiting for this lab on ${EXT} and ${INT} ==="
-for base in "$EXT" "$INT"; do
-  ok=0
-  for _ in $(seq 1 30); do
-    resp="$(curl -fsS -m 2 "${base}/ready" 2>/dev/null || true)"
-    if printf '%s' "$resp" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("service")=="jusnity-unlinked-url-lab" and d.get("status")=="ok" else 1)' 2>/dev/null; then
-      ok=1
-      break
-    fi
-    sleep 1
+wait_ready() {
+  local base ok resp
+  for base in "$EXT" "$INT"; do
+    ok=0
+    for _ in $(seq 1 30); do
+      resp="$(curl -fsS -m 2 "${base}/ready" 2>/dev/null || true)"
+      if printf '%s' "$resp" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("service")=="jusnity-unlinked-url-lab" and d.get("status")=="ok" else 1)' 2>/dev/null; then
+        ok=1
+        break
+      fi
+      sleep 1
+    done
+    [[ "$ok" -eq 1 ]] || fail "jusnity-unlinked-url-lab did not become ready on ${base} (another service on this port?)"
   done
-  [[ "$ok" -eq 1 ]] || fail "jusnity-unlinked-url-lab did not become ready on ${base} (another service on this port?)"
-done
+}
+
+echo "=== [0] Waiting for this lab on ${EXT} and ${INT} ==="
+wait_ready
 
 pre_max="$(psql_db "SELECT coalesce(max(log_id), 0) FROM access_audit_logs;")" || fail "could not read access_audit_logs"
 [[ "$pre_max" =~ ^[0-9]+$ ]] || fail "unexpected max(log_id): ${pre_max}"
@@ -128,8 +133,15 @@ echo "PASS [3]: blocked at the external entrance, but anyone on the intranet rea
 echo "=== [4] Layer 4: the accesses above left no record, and older records were purged ==="
 new_rows="$(psql_db "SELECT count(*) FROM access_audit_logs WHERE log_id > ${pre_max};")" || fail "could not count new audit rows"
 [[ "$new_rows" == "0" ]] || fail "expected no audit rows for the accesses above, got ${new_rows}"
-seeds="$(psql_db "SELECT string_agg(target_ref, ',' ORDER BY target_ref) FROM access_audit_logs WHERE target_ref LIKE 'seed:%';")" || fail "could not read seed rows"
-[[ "$seeds" == "seed:retention-probe-2d" ]] || fail "expected only the 2-day-old seed row to survive the 7-day purge, got '${seeds}'"
-echo "PASS [4]: 0 audit rows for this run; 300-day and 20-day-old records were purged at startup (only the 2-day row remains)."
+# 保存期間：起動からの日数に左右されないよう、毎回変わる目印（1日・20日・300日前）を入れてから app を再起動する
+seeds="$(psql_db "SELECT count(*) FROM access_audit_logs WHERE target_ref IN ('seed:retention-probe-300d', 'seed:retention-probe-20d');")" || fail "could not read seed rows"
+[[ "$seeds" == "0" ]] || fail "expected the 300-day and 20-day-old seed rows to be purged at startup, got ${seeds}"
+nonce="$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
+psql_db "INSERT INTO access_audit_logs (accessed_at, actor_ref, resource_kind, target_ref, decision, client_zone, returned_count) VALUES (now() - interval '1 day', NULL, 'retention_probe', 'probe:1d:${nonce}', 'seed', 'intranet', 0), (now() - interval '20 days', NULL, 'retention_probe', 'probe:20d:${nonce}', 'seed', 'intranet', 0), (now() - interval '300 days', NULL, 'retention_probe', 'probe:300d:${nonce}', 'seed', 'intranet', 0);" > /dev/null || fail "could not insert retention probes"
+docker compose restart app > /dev/null 2>&1 || fail "could not restart the app container"
+wait_ready
+state="$(psql_db "SELECT string_agg(target_ref, '|' ORDER BY accessed_at DESC) FROM access_audit_logs WHERE target_ref LIKE 'probe:%:${nonce}';")" || fail "could not read retention probes"
+[[ "$state" == "probe:1d:${nonce}" ]] || fail "expected only the 1-day-old probe to survive the 7-day purge at restart, got '${state}'"
+echo "PASS [4]: 0 audit rows for this run; records older than 7 days (seed rows and fresh 20/300-day probes) are purged at startup, only the 1-day probe remains."
 
 echo "ALL REPRODUCTION CHECKS PASSED"
