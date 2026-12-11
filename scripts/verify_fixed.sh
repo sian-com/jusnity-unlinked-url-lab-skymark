@@ -282,10 +282,17 @@ if actual != expected:
             print(f"first difference at #{i}: expected {e}, got {a}", file=sys.stderr)
             break
     sys.exit(f"FAIL: audit rows mismatch (expected {len(expected)}, got {len(actual)})")
-for secret in ("tok_", "invalid_token", "demo-pass-", "@example.invalid", "山田 太郎", "佐藤 花子", "鈴木 一郎", "中村 彩", "1988-04-12"):
+# 送ったトークンの値そのものを探す（判定の名前 invalid_token などを秘密と取り違えない）
+SECRETS = (
+    "tok_staff_yamada", "tok_hr_sato", "tok_staff_suzuki", "tok_sysadmin_ito", "invalid_token_xyz",
+    "demo-pass-", "@example.invalid",
+    "山田 太郎", "佐藤 花子", "鈴木 一郎", "伊藤 美咲", "渡辺 健太", "中村 彩",
+    "1988-04-12", "1991-05-14", "1985-11-02", "1993-07-21", "1979-01-30", "1995-09-09",
+)
+for secret in SECRETS:
     if secret in raw_all:
         sys.exit(f"FAIL: '{secret}' found in access_audit_logs")
-print(f"PASS [4a]: {len(actual)} audit rows match the {len(expected)} protected requests 1-to-1 (allowed and denied), with no token/password/name/email.")
+print(f"PASS [4a]: {len(actual)} audit rows match the {len(expected)} protected requests 1-to-1 (allowed and denied), with no token/password/name/email/birth date.")
 PY
 
 # 保存期間：期限の1日内側の行は残り、1日外側の行だけが、次の記録のときに消える（目印は毎回変える）
